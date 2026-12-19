@@ -1,0 +1,87 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+.venv-*/
+venv/
+env/
+
+# Model weights, caches and datasets
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.npz
+*.ckpt
+*.bin
+*.pkl
+*.pickle
+models/
+models_v2/
+vision_v3/cache/
+vision_v3/overlays/
+cache/
+samples/
+logs/
+archive/
+results/
+leagues/
+data/
+*.out
+*.log
+
+# Compiled artifacts and binaries
+*.pyd
+*.dll
+*.so
+*.exe
+build/
+dist/
+*.egg-info/
+
+# Game art, frontend data and media
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.svg
+*.mp4
+*.avi
+*.mov
+*.zip
+*.7z
+*.rar
+sim_cards.json
+crest_effects.json
+decks_v6.json
+captured_decks.json
+卡组效果翻译.md
+模拟前端素材/
+materials/
+
+# Local configuration, credentials and environment files
+.env
+.env.*
+*.key
+*.pem
+.arena_*
+.arena_stop
+*secret*
+*credential*
+
+# Editor / OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SVWB 实时打牌助手</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b1a2e'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-size='26' font-family='Arial' font-weight='700' fill='%235fd8ff'%3ESV%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">SVWB</div>
+      <div class="brand-text">
+        <h1>实时打牌助手</h1>
+        <p id="server-status">正在连接本地服务…</p>
+      </div>
+    </div>
+    <div class="toolbar" role="toolbar" aria-label="采集与对局操作">
+      <button id="btn-capture" class="btn primary" type="button">选择游戏窗口（开始采集）</button>
+      <button id="btn-mumu-capture" class="btn" type="button" title="通过本机 MuMu 渲染帧接口 / ADB 无损抓取画面，不经过浏览器窗口共享">本地无损帧采集</button>
+      <button id="btn-pause" class="btn" type="button" disabled>暂停采集</button>
+      <button id="btn-snap" class="btn" type="button">单帧抓拍</button>
+      <label class="btn file-btn">上传测试截图<input type="file" id="file-upload" accept="image/png,image/jpeg,image/webp" hidden /></label>
+      <button id="btn-capture-deck" class="btn" type="button">采集当前卡组</button>
+      <button id="btn-newgame" class="btn" type="button">新开一局</button>
+      <button id="btn-roi" class="btn" type="button">ROI 校准模式</button>
+    </div>
+    <div class="select-bar" aria-label="对局与模型设置">
+      <label class="field">搜索深度
+        <select id="sel-depth" class="select" title="标准=秒出；深度=推荐；极限=10000节点+50k斩杀预算"></select>
+      </label>
+      <label class="field">模型
+        <select id="sel-model" class="select"></select>
+      </label>
+      <label class="field">我方卡组
+        <select id="sel-deck" class="select deck-select"></select>
+      </label>
+      <label class="field">对手职业
+        <select id="sel-opp" class="select"></select>
+      </label>
+      <label class="field">采集频率
+        <select id="sel-fps" class="select">
+          <option value="350" selected>极速 (自动)</option>
+          <option value="1000">1 FPS</option>
+          <option value="2000">0.5 FPS</option>
+          <option value="0">手动抓拍</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="chk-overlay" checked /> 显示识别框</label>
+      <label class="check"><input type="checkbox" id="chk-auto" checked /> 自动分析</label>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ================= 左列：采集预览 + 盘面状态 + 快速修正 ================= -->
+    <section class="col-left">
+      <section class="panel preview-panel">
+        <div class="panel-head">
+          <h2>实时画面</h2>
+          <span class="pill" id="capture-status">未开始采集</span>
+        </div>
+        <div class="canvas-shell" id="canvas-shell">
+          <video id="video" playsinline muted hidden></video>
+          <canvas id="preview-canvas" width="960" height="540"></canvas>
+          <div id="no-video" class="canvas-empty">
+            <div class="canvas-empty-icon">▣</div>
+            <div>点击「选择游戏窗口（开始采集）」共享游戏画面</div>
+            <div class="dim">也可以「上传测试截图」，或直接手动修正左侧盘面后分析</div>
+          </div>
+        </div>
+        <div class="preview-meta">
+          <span id="frame-info">等待画面…</span>
+          <span id="scan-info"></span>
+        </div>
+
+        <!-- ROI 校准面板（进入校准模式后显示） -->
+        <div id="roi-editor" class="roi-editor hidden">
+          <div class="roi-tip">拖拽画面中有效游戏区的 <b>4 条边 / 4 个角</b>调整裁剪范围，再调节各子区域整体偏移与比例适配模式。</div>
+          <div class="roi-aspect-row">
+            <label class="field roi-aspect-field">比例适配模式
+              <select id="roi-aspect-mode" class="select">
+                <option value="auto">自动检测（推荐）</option>
+                <option value="edge">边缘贴合（宽屏/异形窗）</option>
+                <option value="safe16x9">锁定 16:9 核心区</option>
+              </select>
+            </label>
+          </div>
+          <div class="roi-grid" id="roi-offset-rows"></div>
+          <div class="roi-actions">
+            <button id="btn-roi-save" class="btn primary" type="button">保存 ROI</button>
+            <button id="btn-roi-reset" class="btn" type="button">重置默认</button>
+            <button id="btn-roi-exit" class="btn" type="button">退出校准</button>
+            <span class="dim small">调整仅作用于本助手，不会修改游戏或 svwb-v6</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel state-panel">
+        <div class="panel-head">
+          <h2>盘面识别状态</h2>
+          <span class="hint">数值可直接用 − / ＋ 微调，修改后立即重算</span>
+        </div>
+        <div id="state-grid" class="state-grid"></div>
+      </section>
+
+      <section class="panel fix-panel">
+        <div class="panel-head">
+          <h2>快速手动修正</h2>
+          <span class="hint">点击卡牌替换；场面卡牌点 ✎ 可改攻防 / 进化 / 护符倒数</span>
+        </div>
+        <div class="fix-block">
+          <div class="fix-title">
+            <span>己方手牌槽 <b id="fix-hand-count">0</b> 张</span>
+            <button class="btn tiny" type="button" data-add="hand">＋ 添加手牌</button>
+          </div>
+          <div id="fix-hand" class="fix-row"></div>
+        </div>
+        <div class="fix-block">
+          <div class="fix-title">
+            <span>己方场面 <b id="fix-me-board-count">0</b> 个</span>
+            <button class="btn tiny" type="button" data-add="me-board">＋ 添加随从 / 护符</button>
+          </div>
+          <div id="fix-me-board" class="fix-row"></div>
+        </div>
+        <div class="fix-block">
+          <div class="fix-title">
+            <span>对手场面 <b id="fix-opp-board-count">0</b> 个</span>
+            <button class="btn tiny" type="button" data-add="opp-board">＋ 添加随从 / 护符</button>
+          </div>
+          <div id="fix-opp-board" class="fix-row"></div>
+        </div>
+        <div class="fix-block">
+          <div class="fix-title">
+            <span>附加纹章 <b id="fix-emblem-count">0</b> 个</span>
+            <span class="emblem-add">
+              <select id="emblem-side" class="select" title="纹章归属">
+                <option value="me">我方</option>
+                <option value="opp">对手</option>
+              </select>
+              <select id="emblem-select" class="select" title="选择纹章"></select>
+              <button class="btn tiny" id="btn-add-emblem" type="button">＋ 添加</button>
+            </span>
+          </div>
+          <div id="fix-emblems" class="fix-row"></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ================= 右列：KPI + 抽牌概率 + 最优推荐 + 追踪 + 候补 ================= -->
+    <section class="col-right">
+      <section class="kpi-grid">
+        <div class="kpi kpi-win">
+          <div class="kpi-label">当前胜率</div>
+          <div class="kpi-value" id="kpi-win">--<small>%</small></div>
+          <div class="meter"><i id="kpi-bar" style="width:0%"></i></div>
+          <div class="kpi-sub" id="kpi-model">模型：等待分析</div>
+        </div>
+        <div class="kpi kpi-lethal" id="kpi-lethal-card">
+          <div class="kpi-label">斩杀警报</div>
+          <div class="kpi-badge" id="kpi-lethal">等待分析</div>
+          <div class="kpi-sub" id="kpi-pimc">PIMC 耗时 -- ms</div>
+          <div class="kpi-sub" id="kpi-elapsed">总耗时 -- ms</div>
+        </div>
+      </section>
+
+      <section class="panel draw-panel">
+        <div class="panel-head">
+          <h2>关键牌下一抽概率</h2>
+          <span class="hint" id="draw-deck-info">剩余牌库 -- / 40</span>
+        </div>
+        <div id="draw-probs" class="draw-grid">
+          <div class="placeholder">开局或识别手牌后显示剩余牌库概率</div>
+        </div>
+      </section>
+
+      <section class="panel advice-panel">
+        <div class="panel-head">
+          <h2>当前最优推荐操作</h2>
+          <div class="head-actions">
+            <span class="hint" id="advice-meta"></span>
+            <button id="btn-analyze" class="btn primary tiny" type="button">立即分析</button>
+          </div>
+        </div>
+        <div id="advice-state" class="advice-state">等待盘面识别…</div>
+        <div id="best-route" class="best-route"></div>
+        <div id="advice-warnings" class="warn-list"></div>
+      </section>
+
+      <div class="two-col">
+        <section class="panel track-panel">
+          <div class="panel-head">
+            <h2>我方追踪</h2>
+            <span class="hint" id="my-deck-format"></span>
+          </div>
+          <div id="my-track" class="track-body"></div>
+        </section>
+        <section class="panel track-panel">
+          <div class="panel-head">
+            <h2>对手推断与追踪</h2>
+            <span class="hint" id="opp-class-lbl">对手职业 --</span>
+          </div>
+          <div id="opp-track" class="track-body"></div>
+        </section>
+      </div>
+
+      <section class="panel eventlog-panel">
+        <details id="eventlog-details" class="eventlog-details" open>
+          <summary class="eventlog-summary">
+            <h2>对局事件日志</h2>
+            <span class="hint" id="eventlog-count"></span>
+          </summary>
+          <div id="eventlog-list" class="eventlog-list">
+            <div class="placeholder">暂无对局事件</div>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel candidates-panel">
+        <div class="panel-head">
+          <h2>候补行动方案对比（Top-3）</h2>
+          <span class="hint">与最优解胜率差 Δ%（完整己方回合步骤）</span>
+        </div>
+        <div id="candidates" class="cand-list">
+          <div class="placeholder">分析后展示 3 套候选回合路线</div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <!-- ================= 场面卡牌属性编辑弹窗 ================= -->
+  <div id="board-editor-modal" class="modal-mask" aria-hidden="true">
+    <div class="modal-box board-editor-box" role="dialog" aria-modal="true" aria-labelledby="board-editor-title">
+      <div class="modal-head">
+        <h3 id="board-editor-title">编辑场面卡牌</h3>
+        <button class="btn tiny" type="button" id="board-editor-close">✕ 关闭</button>
+      </div>
+      <div id="board-editor-body"></div>
+      <div class="be-actions">
+        <button class="btn" type="button" id="board-editor-cancel">取消</button>
+        <button class="btn primary" type="button" id="board-editor-save">保存并重算</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 采集当前卡组弹窗 ================= -->
+  <div id="deck-modal" class="modal-mask" aria-hidden="true">
+    <div class="modal-box deck-modal-box" role="dialog" aria-modal="true" aria-labelledby="deck-modal-title">
+      <div class="modal-head">
+        <h3 id="deck-modal-title">采集当前卡组</h3>
+        <button class="btn tiny" type="button" id="deck-modal-close">✕ 关闭</button>
+      </div>
+      <div class="deck-scan-tools">
+        <button class="btn tiny primary" type="button" id="btn-deck-recapture">重新抓取窗口</button>
+        <label class="btn tiny file-btn">上传卡组截图<input type="file" id="file-deck-upload" accept="image/png,image/jpeg,image/webp" hidden /></label>
+        <span id="deck-scan-elapsed" class="dim small">请抓取或上传游戏内「编辑牌组」画面</span>
+      </div>
+      <div class="deck-scan-meta">
+        <label class="field">卡组名称
+          <input id="deck-scan-name" class="input" type="text" placeholder="例如：采集·主教 10:30" />
+        </label>
+        <label class="field">职业
+          <select id="deck-scan-class" class="select"></select>
+        </label>
+        <span class="pill" id="deck-scan-count">0 / 40</span>
+        <button class="btn tiny" type="button" id="btn-deck-add-card">＋ 添加卡牌</button>
+      </div>
+      <div id="deck-scan-validation" class="deck-val-banner">等待扫描游戏内卡组页面…</div>
+      <div id="deck-scan-grid" class="deck-scan-grid"></div>
+      <div class="be-actions">
+        <button class="btn" type="button" id="deck-modal-cancel">取消</button>
+        <button class="btn primary" type="button" id="btn-deck-apply" disabled>保存并应用为我方卡组</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 选卡弹窗 ================= -->
+  <div id="picker-modal" class="modal-mask" aria-hidden="true">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+      <div class="modal-head">
+        <h3 id="picker-title">选择卡牌</h3>
+        <button class="btn tiny" type="button" id="picker-close">✕ 关闭</button>
+      </div>
+      <div class="picker-tools">
+        <input id="picker-search" class="input picker-search" type="search" placeholder="输入中文名 / 全拼 / 拼音首字母 / 卡号搜索，例如 独角兔 / dujiaotu / djt" autocomplete="off" />
+        <select id="picker-scope" class="select">
+          <option value="usable">本职业 + 中立</option>
+          <option value="all">全部卡牌（含其他职业）</option>
+          <option value="class">仅本职业</option>
+          <option value="neutral">仅中立</option>
+          <option value="token">衍生物</option>
+        </select>
+      </div>
+      <div id="picker-hint" class="picker-hint"></div>
+      <div id="picker-grid" class="picker-grid"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
